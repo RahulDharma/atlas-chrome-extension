@@ -1,0 +1,23 @@
+[project]
+name = "atlas-backend"
+version = "0.1.0"
+description = "ATLAS Python FastAPI backend with Gemini provider and SQLite persistence"
+requires-python = ">=3.11"
+dependencies = [
+  "aiosqlite>=0.22.0",
+  "fastapi>=0.115.0",
+  "google-genai>=1.0.0",
+  "pydantic>=2.10.0",
+  "pydantic-settings>=2.7.0",
+  "uvicorn>=0.34.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "httpx>=0.28.0",
+  "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
