@@ -268,3 +268,20 @@ Executes the full ATLAS pipeline: **Contract → Constraint Evaluation → Multi
   ```
 - **Fallback Policy:** Fallback is disabled by default (`hard_constraints.allow_fallback = false`). When `allow_fallback: true` is set on the contract, ATLAS falls back in exact ranking order only across `FEASIBLE` candidates and only on retryable transient errors (`PROVIDER_TIMEOUT`, `PROVIDER_NETWORK_ERROR`, `PROVIDER_RATE_LIMITED`, `PROVIDER_SERVER_ERROR`, `PROVIDER_INVALID_RESPONSE`, `PROVIDER_NOT_CONFIGURED`, `NVIDIA_FUNCTION_DEGRADED`). Non-retryable errors (`PROVIDER_AUTH_ERROR`, `PROVIDER_INVALID_MODEL`, `UNSUPPORTED_OPERATION`) never trigger fallback.
 - **Estimated vs. Actual Metrics:** `estimated_cost` is always computed from token estimates and Model Registry pricing. `actual_input_tokens`, `actual_output_tokens`, and `actual_cost` are populated only when the provider returns actual token usage; otherwise they remain `null`. Every run is appended to the `execution_logs` SQLite table.
+
+### Adaptive Feedback & Optimization
+Learns from genuine historical `execution_logs` observations and updates `model_performance` estimates for future Constraint Evaluation and Multi-objective Ranking.
+
+- **Endpoints:**
+  - `POST /api/feedback/process` *(optional `{ "alpha": 0.2, "quality_evaluations": [...] }`)* — processes unprocessed `execution_logs` idempotently.
+  - `GET /api/feedback/summary` — returns cumulative logs examined, valid observations processed, skipped logs, distinct models/categories updated, and last processing timestamp.
+  - `GET /api/feedback/models/{model_id}` — returns per-category latency, availability, quality estimates, observation counts, and last update timestamp.
+- **EMA Formula:**
+  `new_estimate = alpha * new_observation + (1 - alpha) * previous_estimate` (`0 < alpha <= 1`, default `0.2`). The first valid observation initializes the estimate directly.
+- **Observation & Safety Rules:**
+  - **Latency:** Updated only from `SUCCEEDED` logs with valid `actual_latency_ms > 0`; extreme latency spikes (`> 5x` previous estimate after `>= 5` observations) are clamped to prevent permanent distortion.
+  - **Availability:** Updated via EMA using `1.0` for `SUCCEEDED` and `0.0` for `FAILED`.
+  - **Quality:** Never inferred from latency or HTTP status. `estimated_quality_score` is preserved unless an explicit validated `quality_evaluations` entry is provided.
+  - **Cost & Pricing:** Model per-million-token prices are never overwritten by single-request costs; missing actual measurements are ignored rather than fabricated.
+  - **Idempotency & Concurrency:** Processed execution IDs are recorded in `feedback_processed_logs` inside serialized `BEGIN IMMEDIATE` transactions so duplicate runs never double-count observations. Inactive models and `INFEASIBLE` logs are skipped.
+  - **Future Routing:** Updated `model_performance` estimates are automatically read by `ConstraintEvaluator` and `ModelRanker` without altering hard-constraint or weighted-ranking formulas.

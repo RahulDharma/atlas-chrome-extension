@@ -19,6 +19,7 @@ class Database:
         self._database_path = database_path
         self._conn: aiosqlite.Connection | None = None
         self._version_lock = asyncio.Lock()
+        self._feedback_lock = asyncio.Lock()
 
     async def init(self) -> None:
         if self._database_path != ":memory:":
@@ -154,6 +155,32 @@ class Database:
             """
             CREATE INDEX IF NOT EXISTS idx_execution_logs_contract_id
             ON execution_logs (contract_id, created_at);
+            """
+        )
+        await self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS feedback_processed_logs (
+                execution_id TEXT PRIMARY KEY,
+                model_id TEXT,
+                task_category TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                skip_reason TEXT,
+                processed_at TEXT NOT NULL
+            );
+            """
+        )
+        await self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS feedback_runs (
+                id TEXT PRIMARY KEY,
+                alpha REAL NOT NULL,
+                total_logs_examined INTEGER NOT NULL,
+                valid_observations_processed INTEGER NOT NULL,
+                observations_skipped INTEGER NOT NULL,
+                models_updated INTEGER NOT NULL,
+                task_categories_updated INTEGER NOT NULL,
+                processed_at TEXT NOT NULL
+            );
             """
         )
         await self._conn.commit()
@@ -922,3 +949,51 @@ class Database:
             )
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
+
+    async def list_unprocessed_execution_logs(self) -> list[dict[str, Any]]:
+        conn = self._require_conn()
+        cursor = await conn.execute(
+            """
+            SELECT e.*
+            FROM execution_logs e
+            LEFT JOIN feedback_processed_logs f ON e.id = f.execution_id
+            WHERE f.execution_id IS NULL
+            ORDER BY e.created_at ASC, e.id ASC;
+            """
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def get_feedback_summary(self) -> dict[str, Any]:
+        conn = self._require_conn()
+        totals_cursor = await conn.execute(
+            """
+            SELECT
+                COALESCE(SUM(total_logs_examined), 0) AS total_logs_examined,
+                COALESCE(SUM(valid_observations_processed), 0) AS valid_observations_processed,
+                COALESCE(SUM(observations_skipped), 0) AS observations_skipped,
+                MAX(processed_at) AS last_processing_timestamp
+            FROM feedback_runs;
+            """
+        )
+        totals = await totals_cursor.fetchone()
+
+        distinct_cursor = await conn.execute(
+            """
+            SELECT
+                COUNT(DISTINCT model_id) AS models_updated,
+                COUNT(DISTINCT model_id || '::' || task_category) AS task_categories_updated
+            FROM feedback_processed_logs
+            WHERE outcome = 'PROCESSED' AND model_id IS NOT NULL;
+            """
+        )
+        distinct_row = await distinct_cursor.fetchone()
+
+        return {
+            "total_execution_logs_examined": int(totals["total_logs_examined"]) if totals else 0,
+            "valid_observations_processed": int(totals["valid_observations_processed"]) if totals else 0,
+            "observations_skipped": int(totals["observations_skipped"]) if totals else 0,
+            "models_updated": int(distinct_row["models_updated"]) if distinct_row else 0,
+            "task_categories_updated": int(distinct_row["task_categories_updated"]) if distinct_row else 0,
+            "last_processing_timestamp": totals["last_processing_timestamp"] if totals else None,
+        }
