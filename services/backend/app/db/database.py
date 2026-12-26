@@ -128,6 +128,34 @@ class Database:
             ON models (provider, is_active);
             """
         )
+        await self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS execution_logs (
+                id TEXT PRIMARY KEY,
+                contract_id TEXT NOT NULL,
+                contract_version INTEGER NOT NULL,
+                selected_model_id TEXT,
+                provider TEXT,
+                provider_model_id TEXT,
+                task_category TEXT NOT NULL,
+                actual_latency_ms REAL,
+                actual_input_tokens INTEGER,
+                actual_output_tokens INTEGER,
+                estimated_cost REAL,
+                actual_cost REAL,
+                status TEXT NOT NULL,
+                error_code TEXT,
+                fallback_attempts INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        await self._conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_execution_logs_contract_id
+            ON execution_logs (contract_id, created_at);
+            """
+        )
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -787,3 +815,110 @@ class Database:
         )
         row = await cursor.fetchone()
         return self._deserialize_model_performance(row) if row is not None else None
+
+    async def record_execution_log(
+        self,
+        *,
+        contract_id: str,
+        contract_version: int,
+        selected_model_id: str | None,
+        provider: str | None,
+        provider_model_id: str | None,
+        task_category: str,
+        actual_latency_ms: float | None,
+        actual_input_tokens: int | None,
+        actual_output_tokens: int | None,
+        estimated_cost: float | None,
+        actual_cost: float | None,
+        status: str,
+        error_code: str | None,
+        fallback_attempts: int,
+    ) -> dict[str, Any]:
+        conn = self._require_conn()
+        execution_id = f"exec_{uuid4().hex[:12]}"
+        now = _utc_now_iso()
+
+        await conn.execute(
+            """
+            INSERT INTO execution_logs (
+                id,
+                contract_id,
+                contract_version,
+                selected_model_id,
+                provider,
+                provider_model_id,
+                task_category,
+                actual_latency_ms,
+                actual_input_tokens,
+                actual_output_tokens,
+                estimated_cost,
+                actual_cost,
+                status,
+                error_code,
+                fallback_attempts,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                execution_id,
+                contract_id,
+                contract_version,
+                selected_model_id,
+                provider,
+                provider_model_id,
+                task_category,
+                actual_latency_ms,
+                actual_input_tokens,
+                actual_output_tokens,
+                estimated_cost,
+                actual_cost,
+                status,
+                error_code,
+                fallback_attempts,
+                now,
+            ),
+        )
+        await conn.commit()
+
+        return {
+            "id": execution_id,
+            "contract_id": contract_id,
+            "contract_version": contract_version,
+            "selected_model_id": selected_model_id,
+            "provider": provider,
+            "provider_model_id": provider_model_id,
+            "task_category": task_category,
+            "actual_latency_ms": actual_latency_ms,
+            "actual_input_tokens": actual_input_tokens,
+            "actual_output_tokens": actual_output_tokens,
+            "estimated_cost": estimated_cost,
+            "actual_cost": actual_cost,
+            "status": status,
+            "error_code": error_code,
+            "fallback_attempts": fallback_attempts,
+            "created_at": now,
+        }
+
+    async def list_execution_logs(self, contract_id: str | None = None) -> list[dict[str, Any]]:
+        conn = self._require_conn()
+        if contract_id is not None:
+            cursor = await conn.execute(
+                """
+                SELECT *
+                FROM execution_logs
+                WHERE contract_id = ?
+                ORDER BY created_at DESC;
+                """,
+                (contract_id,),
+            )
+        else:
+            cursor = await conn.execute(
+                """
+                SELECT *
+                FROM execution_logs
+                ORDER BY created_at DESC;
+                """
+            )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]

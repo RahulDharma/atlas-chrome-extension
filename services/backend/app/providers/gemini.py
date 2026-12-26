@@ -71,8 +71,14 @@ class GeminiProvider(AIProvider):
                 code="PROVIDER_EMPTY_RESPONSE",
             )
 
+        usage_meta = getattr(response, "usage_metadata", None)
+        prompt_tokens = getattr(usage_meta, "prompt_token_count", None)
+        candidates_tokens = getattr(usage_meta, "candidates_token_count", None)
+
         return GenerateTextResult(
             provider=self.name,
             model=active_model,
             response=normalized,
+            input_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
+            output_tokens=candidates_tokens if isinstance(candidates_tokens, int) else None,
         )

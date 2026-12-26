@@ -48,6 +48,8 @@ class GenerateTextResult:
     provider: str
     model: str
     response: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 class AIProvider(ABC):

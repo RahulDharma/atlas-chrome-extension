@@ -105,10 +105,24 @@ async def post_chat_completions(
         else active_model
     )
 
+    usage = body.get("usage") if isinstance(body, dict) else None
+    input_tokens = (
+        usage.get("prompt_tokens")
+        if isinstance(usage, dict) and isinstance(usage.get("prompt_tokens"), int)
+        else None
+    )
+    output_tokens = (
+        usage.get("completion_tokens")
+        if isinstance(usage, dict) and isinstance(usage.get("completion_tokens"), int)
+        else None
+    )
+
     return GenerateTextResult(
         provider=provider_id,
         model=actual_model,
         response=content,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
     )
 
 

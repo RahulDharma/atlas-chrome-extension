@@ -20,6 +20,7 @@ class HardConstraints(BaseModel):
     allowed_providers: list[str] = Field(default_factory=list)
     required_capabilities: list[str] = Field(default_factory=list)
     privacy_requirements: list[str] = Field(default_factory=list)
+    allow_fallback: bool = Field(default=False)
 
     @field_validator("allowed_providers")
     @classmethod

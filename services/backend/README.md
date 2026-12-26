@@ -252,3 +252,19 @@ Ranks only models that pass Milestone 3 **Constraint Evaluation** (`FEASIBLE` mo
   4. Ascending `model_id`
 - **Missing Data:** If a positive-weight objective is missing its metric, the candidate is excluded (`MISSING_RANKING_METRIC`) rather than fabricated. If an objective has `0.0` weight, a missing metric does not invalidate the candidate.
 - **Hard Constraints vs. Soft Preferences:** Hard constraints determine eligibility (`FEASIBLE` vs `INFEASIBLE`); soft preferences only rank already-eligible candidates.
+
+### Model Execution & Intelligent Routing
+Executes the full ATLAS pipeline: **Contract → Constraint Evaluation → Multi-objective Ranking → Provider Execution → Execution Log Persistence**.
+
+- `POST /api/routing/execute`
+  ```json
+  {
+    "contract_id": "ctr_1234567890ab",
+    "task_category": "coding",
+    "prompt": "Explain Python decorators in two sentences.",
+    "estimated_input_tokens": 200,
+    "estimated_output_tokens": 150
+  }
+  ```
+- **Fallback Policy:** Fallback is disabled by default (`hard_constraints.allow_fallback = false`). When `allow_fallback: true` is set on the contract, ATLAS falls back in exact ranking order only across `FEASIBLE` candidates and only on retryable transient errors (`PROVIDER_TIMEOUT`, `PROVIDER_NETWORK_ERROR`, `PROVIDER_RATE_LIMITED`, `PROVIDER_SERVER_ERROR`, `PROVIDER_INVALID_RESPONSE`, `PROVIDER_NOT_CONFIGURED`, `NVIDIA_FUNCTION_DEGRADED`). Non-retryable errors (`PROVIDER_AUTH_ERROR`, `PROVIDER_INVALID_MODEL`, `UNSUPPORTED_OPERATION`) never trigger fallback.
+- **Estimated vs. Actual Metrics:** `estimated_cost` is always computed from token estimates and Model Registry pricing. `actual_input_tokens`, `actual_output_tokens`, and `actual_cost` are populated only when the provider returns actual token usage; otherwise they remain `null`. Every run is appended to the `execution_logs` SQLite table.
