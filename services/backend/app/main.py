@@ -8,7 +8,7 @@ from app.core.config import Settings, get_settings
 from app.db.database import Database
 from app.providers.base import AtlasError
 from app.providers.registry import ProviderRegistry, create_default_registry
-from app.routes import applications, chat, contracts, evaluations, health, models, providers
+from app.routes import applications, chat, contracts, evaluations, health, models, providers, rankings
 
 
 def create_app(
@@ -78,6 +78,7 @@ def create_app(
     app.include_router(contracts.router, prefix="/api")
     app.include_router(models.router, prefix="/api")
     app.include_router(evaluations.router, prefix="/api")
+    app.include_router(rankings.router, prefix="/api")
 
     return app
 

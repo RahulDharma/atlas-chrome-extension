@@ -193,3 +193,62 @@ Evaluates all registered models against an exact immutable Application Contract 
   - `QUALITY_ESTIMATE_UNAVAILABLE` / `MIN_QUALITY_NOT_MET`
   - `MISSING_REQUIRED_CAPABILITY`
   - `UNKNOWN_PRIVACY_ATTRIBUTE`
+
+### Multi-objective Model Ranking
+Ranks only models that pass Milestone 3 **Constraint Evaluation** (`FEASIBLE` models) using the exact immutable contract version's `soft_preferences` weights. Soft preferences never override hard constraints.
+
+- `POST /api/rankings/models`
+  ```json
+  {
+    "contract_id": "ctr_1234567890ab",
+    "task_category": "coding",
+    "estimated_input_tokens": 1000,
+    "estimated_output_tokens": 500
+  }
+  ```
+- Example Response (`FEASIBLE`):
+  ```json
+  {
+    "success": true,
+    "contract_id": "ctr_1234567890ab",
+    "contract_name": "Customer Support Contract",
+    "contract_version": 1,
+    "task_category": "coding",
+    "status": "FEASIBLE",
+    "ranked_models": [
+      {
+        "rank": 1,
+        "model_id": "mdl_1234567890ab",
+        "provider": "google",
+        "model_name": "Gemini 2.5 Flash",
+        "total_score": 85.0,
+        "objective_scores": {
+          "cost_score": 100.0,
+          "latency_score": 100.0,
+          "quality_score": 0.0
+        },
+        "estimated_cost": 0.00045,
+        "estimated_latency_ms": 850.0,
+        "estimated_quality_score": 0.89
+      }
+    ],
+    "rejected_models": [],
+    "total_models_evaluated": 1
+  }
+  ```
+
+#### Scoring, Normalization & Tie-Breaking
+- **Min-Max Normalization (`[0, 100]` across eligible candidates):**
+  - `cost_score = (max_cost - model_cost) / (max_cost - min_cost) * 100`
+  - `latency_score = (max_latency - model_latency) / (max_latency - min_latency) * 100`
+  - `quality_score = (model_quality - min_quality) / (max_quality - min_quality) * 100`
+  - **Equal values:** If all eligible candidates share the same value for an objective (including a single candidate), every candidate receives `100.0` for that objective (zero-division safe).
+- **Weighted Total Score:**
+  `total_score = (cost_score * cost_weight) + (latency_score * latency_weight) + (quality_score * quality_weight)`
+- **Deterministic Tie-Breaking (after descending `total_score`):**
+  1. Higher `estimated_quality_score`
+  2. Lower `estimated_cost`
+  3. Lower `estimated_latency_ms`
+  4. Ascending `model_id`
+- **Missing Data:** If a positive-weight objective is missing its metric, the candidate is excluded (`MISSING_RANKING_METRIC`) rather than fabricated. If an objective has `0.0` weight, a missing metric does not invalidate the candidate.
+- **Hard Constraints vs. Soft Preferences:** Hard constraints determine eligibility (`FEASIBLE` vs `INFEASIBLE`); soft preferences only rank already-eligible candidates.
