@@ -8,7 +8,7 @@ from app.core.config import Settings, get_settings
 from app.db.database import Database
 from app.providers.base import AtlasError
 from app.providers.registry import ProviderRegistry, create_default_registry
-from app.routes import chat, health, providers
+from app.routes import applications, chat, contracts, evaluations, health, models, providers
 
 
 def create_app(
@@ -39,14 +39,17 @@ def create_app(
 
     @app.exception_handler(AtlasError)
     async def atlas_error_handler(_request: Request, exc: AtlasError) -> JSONResponse:
+        error_payload: dict[str, object] = {
+            "code": exc.code,
+            "message": exc.message,
+        }
+        if exc.details:
+            error_payload["details"] = exc.details
         return JSONResponse(
             status_code=exc.status_code,
             content={
                 "success": False,
-                "error": {
-                    "code": exc.code,
-                    "message": exc.message,
-                },
+                "error": error_payload,
             },
         )
 
@@ -71,6 +74,10 @@ def create_app(
     app.include_router(health.router, prefix="/api")
     app.include_router(providers.router, prefix="/api")
     app.include_router(chat.router, prefix="/api")
+    app.include_router(applications.router, prefix="/api")
+    app.include_router(contracts.router, prefix="/api")
+    app.include_router(models.router, prefix="/api")
+    app.include_router(evaluations.router, prefix="/api")
 
     return app
 

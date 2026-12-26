@@ -13,7 +13,11 @@ async def post_chat(payload: ChatRequest, request: Request) -> ChatResponse:
     registry: ProviderRegistry = request.app.state.registry
     db: Database = request.app.state.db
 
-    provider = registry.get_default()
+    provider = (
+        registry.get(payload.provider)
+        if payload.provider is not None
+        else registry.get_default()
+    )
     result = await provider.generate_text(
         GenerateTextInput(
             message=payload.message,

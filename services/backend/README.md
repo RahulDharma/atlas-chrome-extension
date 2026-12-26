@@ -1,0 +1,195 @@
+# ATLAS FastAPI Backend (`services/backend/`)
+
+Python + FastAPI + Pydantic + `aiosqlite` backend for **ATLAS**, providing Gemini chat, SQLite conversation persistence, and versioned Application Contracts.
+
+## Running Locally
+
+```powershell
+cd services/backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+## Running Tests
+
+```powershell
+cd services/backend
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+*(All tests use isolated temporary SQLite databases via `tmp_path` and never touch `./data/atlas.db`.)*
+
+---
+
+## API Endpoints & Example Requests
+
+### Health & Providers
+- `GET /api/health`
+- `GET /api/providers` — returns registration, configuration (`configured`, `adapter_status`), default model, type (`cloud` / `gateway`), and supported features for `gemini`, `nvidia`, `openrouter`, and `groq`.
+- `POST /api/providers/{provider_name}/test` — sends a small test prompt (`"Reply with OK."` or custom `{ "model": "...", "prompt": "..." }`) to verify live connectivity for a configured provider.
+
+### Provider Configuration (`services/backend/.env`)
+```env
+GEMINI_API_KEY=
+NVIDIA_API_KEY=
+OPENROUTER_API_KEY=
+GROQ_API_KEY=
+
+GEMINI_MODEL=gemini-2.5-flash
+NVIDIA_MODEL=meta/llama-3.1-8b-instruct
+OPENROUTER_MODEL=openai/gpt-4o-mini
+GROQ_MODEL=llama-3.1-8b-instant
+```
+- **Google Gemini:** Uses `google-genai` SDK (`gemini-2.5-flash` default).
+- **NVIDIA:** Uses NVIDIA API Catalog (`https://integrate.api.nvidia.com/v1/chat/completions`).
+- **OpenRouter (Gateway):** Uses `https://openrouter.ai/api/v1/chat/completions`. OpenRouter acts as a multi-model gateway rather than the model creator; ATLAS records `"provider": "openrouter"` and stores the actual underlying model identifier returned by OpenRouter in `"model"`.
+- **Groq:** Uses Groq Cloud OpenAI-compatible endpoint (`https://api.groq.com/openai/v1/chat/completions`, `llama-3.1-8b-instant` default).
+
+### Chat
+- `POST /api/chat` *(defaults to `gemini` when `provider` is omitted)*
+  ```json
+  {
+    "message": "Explain Python decorators",
+    "conversation_id": null,
+    "provider": "openrouter",
+    "model": "openai/gpt-4o-mini"
+  }
+  ```
+
+### Applications
+- `POST /api/applications`
+  ```json
+  {
+    "name": "Customer Support Assistant",
+    "description": "Handles tier-1 support inquiries"
+  }
+  ```
+- `GET /api/applications`
+- `GET /api/applications/{application_id}`
+
+### Application Contracts (Versioned)
+- `POST /api/contracts`
+  ```json
+  {
+    "application_id": "app_1234567890ab",
+    "contract_name": "Customer Support Contract",
+    "hard_constraints": {
+      "max_cost_per_request": 0.01,
+      "max_latency_ms": 2000,
+      "min_quality_score": 0.85,
+      "allowed_providers": ["google", "openai"],
+      "required_capabilities": ["chat"],
+      "privacy_requirements": []
+    },
+    "soft_preferences": {
+      "cost_weight": 0.60,
+      "latency_weight": 0.25,
+      "quality_weight": 0.15
+    }
+  }
+  ```
+- `GET /api/contracts/{contract_id}`
+- `GET /api/applications/{application_id}/contracts`
+- `PUT /api/contracts/{contract_id}` *(creates a new immutable version `v+1` without overwriting historical versions)*
+  ```json
+  {
+    "hard_constraints": {
+      "max_cost_per_request": 0.02,
+      "max_latency_ms": 1500,
+      "min_quality_score": 0.90,
+      "allowed_providers": ["google", "openai"],
+      "required_capabilities": ["chat"],
+      "privacy_requirements": ["no_training"]
+    },
+    "soft_preferences": {
+      "cost_weight": 0.50,
+      "latency_weight": 0.30,
+      "quality_weight": 0.20
+    }
+  }
+  ```
+
+### Model Registry
+Stores LLM model metadata (Google Gemini, OpenAI, Anthropic, etc.) and task-category performance estimates independently of provider execution adapters and API keys.
+
+- `POST /api/models`
+  ```json
+  {
+    "provider": "google",
+    "model_name": "Gemini 2.5 Flash",
+    "provider_model_id": "gemini-2.5-flash",
+    "supported_capabilities": ["chat", "code", "reasoning"],
+    "context_window": 1000000,
+    "input_price_per_million_tokens": 0.15,
+    "output_price_per_million_tokens": 0.60,
+    "is_active": true
+  }
+  ```
+- `GET /api/models` *(optional `?provider=google&is_active=true` filters)*
+- `GET /api/models/{model_id}`
+- `PUT /api/models/{model_id}`
+- `PATCH /api/models/{model_id}/status` (`{ "is_active": false }`)
+- `PUT /api/models/{model_id}/performance`
+  ```json
+  {
+    "task_category": "coding",
+    "estimated_latency_ms": 850,
+    "estimated_quality_score": 0.89,
+    "availability_rate": 0.995,
+    "observation_count": 42
+  }
+  ```
+- `GET /api/models/{model_id}/performance`
+- `GET /api/models/{model_id}/performance/{task_category}`
+
+#### Measured vs. Unmeasured Performance Values
+- **Measured values:** When `estimated_latency_ms` (`> 0`), `estimated_quality_score` (`0..1`), or `availability_rate` (`0..1`) have been observed, they store numeric estimates alongside `observation_count >= 0`.
+- **Unmeasured values:** When no benchmark or runtime telemetry exists yet for a metric, pass `null` (`None`) and `observation_count: 0`. ATLAS never fabricates default benchmark scores.
+
+### Constraint Evaluation Engine
+Evaluates all registered models against an exact immutable Application Contract version (`contract_id`) and task category (`task_category`) **before** any model selection or provider execution. No external provider API calls are made during evaluation.
+
+- `POST /api/evaluations/constraints`
+  ```json
+  {
+    "contract_id": "ctr_1234567890ab",
+    "task_category": "coding",
+    "estimated_input_tokens": 1000,
+    "estimated_output_tokens": 500
+  }
+  ```
+- Example Response (`FEASIBLE`):
+  ```json
+  {
+    "success": true,
+    "contract_id": "ctr_1234567890ab",
+    "contract_name": "Customer Support Contract",
+    "contract_version": 1,
+    "task_category": "coding",
+    "status": "FEASIBLE",
+    "eligible_models": [
+      {
+        "model_id": "mdl_1234567890ab",
+        "provider": "google",
+        "model_name": "Gemini 2.5 Flash",
+        "estimated_cost": 0.00045,
+        "estimated_latency_ms": 850.0,
+        "estimated_quality_score": 0.89
+      }
+    ],
+    "rejected_models": [],
+    "total_models_evaluated": 1
+  }
+  ```
+
+#### `FEASIBLE` vs `INFEASIBLE` & Missing-Data Behavior
+- **`FEASIBLE`:** At least one active registered model satisfies **every** applicable hard constraint.
+- **`INFEASIBLE`:** Zero registered models satisfy all hard constraints (or no models are registered).
+- **Missing data never passes:** If required pricing, task-specific latency, task-specific quality, or privacy metadata is unavailable, the model is rejected with an explicit unavailability code rather than assumed compliant.
+- **Rejection Reason Codes:**
+  - `INACTIVE_MODEL`
+  - `DISALLOWED_PROVIDER`
+  - `COST_ESTIMATE_UNAVAILABLE` / `MAX_COST_EXCEEDED`
+  - `LATENCY_ESTIMATE_UNAVAILABLE` / `MAX_LATENCY_EXCEEDED`
+  - `QUALITY_ESTIMATE_UNAVAILABLE` / `MIN_QUALITY_NOT_MET`
+  - `MISSING_REQUIRED_CAPABILITY`
+  - `UNKNOWN_PRIVACY_ATTRIBUTE`
